@@ -23,7 +23,7 @@ permissions:
   - llm:claude
 
 config:
-  accounts_file: "~/.nia/workers/inbox-triage/accounts.yaml"
+  accounts_file: "~/.nia/accounts.yaml"
   lookback_hours: 1
   categories:
     - customer

@@ -19,7 +19,7 @@ permissions:
   - stripe:read
 
 config:
-  accounts_file: "~/.nia/workers/notion-sync/accounts.yaml"
+  accounts_file: "~/.nia/accounts.yaml"
   repos:
     - name: my-site
       path: "/path/to/your/site-repo"

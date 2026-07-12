@@ -23,7 +23,7 @@ config:
   # Shape:
   #   accounts:
   #     - { label, user, pass, server, sent_folder }
-  accounts_file: "~/.nia/workers/morning-ops/accounts.yaml"
+  accounts_file: "~/.nia/accounts.yaml"
   output_dir: "~/.nia/briefs"
   recipient: "+15551234567"
   shift_note: ""              # e.g., "WALMART SHIFT: 5 AM - 3:30 PM"

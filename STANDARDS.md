@@ -29,11 +29,18 @@ workers are covered with zero edits. Escalates to alerts.log plus a macOS
 banner, and iMessage for immediate classes. New unattended systems must ship
 with the same three definitions or a hookup to this watchdog.
 
-## 3. Config ownership — PENDING
+## 3. Config ownership — ENFORCED 2026-07-12
 
 Each project owns its .env. A header names every consumer. No cross project
-sourcing or symlinks. Every credential appears in a secrets inventory with the
-signal that tells you it is exhausted or revoked.
+sourcing or symlinks. A credential lives in exactly one file per project, and
+every credential appears in ~/secrets-inventory.md (mode 600, metadata only)
+with its rotation point and exhaustion signal.
+
+Enforced by: ~/.nia/env and ~/.nia/accounts.yaml (mode 600, consumer headers,
+single copies), the three nia launchd plists sourcing only nia's env, and the
+inventory. The nia watchdog is the exhaustion signal for nia credentials. New
+projects create their owned env plus an inventory row before first unattended
+run.
 
 ## 4. Network surfaces — PENDING
 
