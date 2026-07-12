@@ -42,10 +42,17 @@ inventory. The nia watchdog is the exhaustion signal for nia credentials. New
 projects create their owned env plus an inventory row before first unattended
 run.
 
-## 4. Network surfaces — PENDING
+## 4. Network surfaces — ENFORCED 2026-07-12
 
 A socket that can act (execute, write, spend) requires client auth from its
 first commit and binds to localhost until deliberately opened.
+
+Enforced by: the agent server refuses to start without AEGIS_TOKEN, requires
+the token as the first message on every connection (constant time compare,
+5s handshake timeout, close 4401), creates no session before auth, and binds
+127.0.0.1 unless AEGIS_BIND is set deliberately. The app sends the token
+first and stops reconnecting on 4401. Verified by a four case adversarial
+test (no auth, wrong token, silent connection, correct token).
 
 ## 5. Measured claims — PENDING
 
