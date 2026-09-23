@@ -37,6 +37,10 @@ nia logs hello-world                   # tail recent runs for this worker
 
 Every command above works on a clean install. `hello-world` is the bundled smoke-test worker. As of v0.2, `nia worker install <name>` copies a bundled worker manifest into `~/.nia/workers/<name>/` and scaffolds the credential and config templates the worker needs. `nia worker enable <name>` generates a launchd plist from the worker's cron trigger and loads it (macOS; Linux/systemd is on the v0.3 roadmap). The full authoring workflow lives in [docs/worker-authoring.md](docs/worker-authoring.md).
 
+## Formal model
+
+The reference monitor and executor have a machine-checked model in [`formal/`](formal/), proved in Lean 4 with no external dependencies. The main result, `execute_containment`, states that in any run of any manifest, every action the executor actually invokes has all of its required permissions covered by the worker's grants. Nineteen theorems, no `sorry`, standard axioms only. `cd formal && lake build` checks them. The README there says exactly what is and is not modeled.
+
 ## Why a runtime instead of an agent?
 
 Most "AI agent" products are black boxes that call an LLM on every step. They are:

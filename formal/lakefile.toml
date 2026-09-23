@@ -1,0 +1,6 @@
+name = "nia-formal"
+version = "0.1.0"
+defaultTargets = ["Nia"]
+
+[[lean_lib]]
+name = "Nia"

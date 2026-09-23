@@ -1,0 +1,18 @@
+name: formal
+on:
+  push:
+    paths: ["formal/**", ".github/workflows/formal.yml"]
+  pull_request:
+    paths: ["formal/**"]
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal
+          use-mathlib-cache: false
+      - name: axiom audit
+        working-directory: formal
+        run: lake env lean Nia/Axioms.lean | tee axioms.txt && ! grep -q sorryAx axioms.txt
