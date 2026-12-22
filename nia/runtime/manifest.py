@@ -42,7 +42,7 @@ _TOP_LEVEL_KEYS = {
 
 _ACTION_KEYS = {
     "id", "kind", "impl", "inputs", "when", "timeout", "retry",
-    "condition", "cost_ceiling_usd",
+    "condition", "cost_ceiling_usd", "delegate",
 }
 
 _TRIGGER_KEYS = {"cron", "interval", "manual", "event"}
@@ -73,20 +73,58 @@ def load(path: Path) -> WorkerManifest:
     actions = _parse_actions(raw.get("actions"), path)
     outputs = _parse_outputs(raw.get("outputs", []), path)
     granted = list(raw.get("permissions") or [])
+    for g in granted:
+        try:
+            _perms.parse(g)
+        except _perms.PermissionSyntaxError as e:
+            raise ManifestError(f"{path}: permissions: {e}")
 
-    # Soft permission enforcement: every action's impl must have its
+    # Permission enforcement at load time. Every action's impl must have its
     # declared requirements covered by the worker's `permissions:` block.
     # The bundled actions register their requirements in
-    # nia/runtime/permissions.py. Decorative permissions blocks are
-    # rejected here, at manifest load time.
+    # nia/runtime/permissions.py. Decorative permissions blocks are rejected
+    # here, and so is a builtin that never registered its requirements.
     for action in actions:
         missing = _perms.missing_permissions(action.impl, granted)
+        unregistered = sorted(m for m in missing if m.startswith("unregistered:"))
+        if unregistered:
+            raise ManifestError(
+                f"{path}: action {action.id!r} uses impl {action.impl!r}, which "
+                f"has no entry in BUILTIN_REQUIREMENTS "
+                f"(nia/runtime/permissions.py). Register what it needs, with "
+                f"an empty set if it needs nothing."
+            )
         if missing:
             raise ManifestError(
                 f"{path}: action {action.id!r} uses impl {action.impl!r} which "
                 f"requires permissions {sorted(missing)} not declared in the "
                 f"worker's `permissions:` block. Add them, or change the impl."
             )
+        # Fixed targets (a builtin's hardcoded host, the name of a called
+        # worker) are known now, so a grant scoped to a different resource is
+        # rejected at load instead of at the first run.
+        fixed = [d for d in _perms.demands_for(action.impl, {}) if d.input is None]
+        outside = _perms.unadmitted(fixed, granted)
+        if outside:
+            raise ManifestError(
+                f"{path}: action {action.id!r} uses impl {action.impl!r}, which "
+                f"acts on {[f'{d.requirement} on {d.target}' for d in outside]}. "
+                f"No entry in the worker's `permissions:` block admits that."
+            )
+        # Delegation can only narrow. A worker cannot hand a called worker
+        # anything it was not itself granted.
+        if action.impl.startswith("worker:"):
+            if action.impl[len("worker:"):] == name:
+                raise ManifestError(
+                    f"{path}: action {action.id!r} calls its own worker"
+                )
+            for d in action.delegate or []:
+                if not any(_perms.narrows(d, g) for g in granted):
+                    raise ManifestError(
+                        f"{path}: action {action.id!r} delegates {d!r}, which "
+                        f"is not within this worker's own `permissions:` "
+                        f"{granted}. A worker can only delegate what it holds."
+                    )
 
     return WorkerManifest(
         name=name,
@@ -163,10 +201,12 @@ def _parse_actions(raw: Any, path: Path) -> list[Action]:
                 f"{[k.value for k in ActionKind]}"
             )
         impl = _require_str(a, "impl", path)
-        if not (impl.startswith("builtin:") or impl.startswith("file:")):
+        if not impl.startswith(("builtin:", "file:", "worker:")):
             raise ManifestError(
-                f"{path}: actions[{aid}].impl must start with `builtin:` or `file:`"
+                f"{path}: actions[{aid}].impl must start with `builtin:`, "
+                f"`file:` or `worker:`"
             )
+        delegate = _parse_delegate(a, aid, impl, path)
 
         # The runtime invariant: judgment requires a condition.
         condition = a.get("condition")
@@ -174,6 +214,12 @@ def _parse_actions(raw: Any, path: Path) -> list[Action]:
             raise ManifestError(
                 f"{path}: actions[{aid}] kind=judgment requires a `condition` "
                 f"(this is the runtime's cost-guard contract)"
+            )
+        if impl.startswith("worker:") and kind != ActionKind.DETERMINISTIC:
+            raise ManifestError(
+                f"{path}: actions[{aid}] calls a worker and must be "
+                f"kind=deterministic (the called worker gates its own "
+                f"judgment steps)"
             )
 
         retry = RetryPolicy()
@@ -203,8 +249,43 @@ def _parse_actions(raw: Any, path: Path) -> list[Action]:
             cost_ceiling_usd=(
                 float(a["cost_ceiling_usd"]) if "cost_ceiling_usd" in a else None
             ),
+            delegate=delegate,
         ))
     return out
+
+
+def _parse_delegate(a: dict, aid: str, impl: str, path: Path) -> list[str] | None:
+    """`delegate:` is required on a `worker:` action and forbidden elsewhere.
+
+    It is a literal list of permission strings. No templating: what one worker
+    hands another is fixed by the manifest, so nothing computed at run time
+    (a model's output included) can change it.
+    """
+    if not impl.startswith("worker:"):
+        if "delegate" in a:
+            raise ManifestError(
+                f"{path}: actions[{aid}].delegate is only valid with "
+                f"`impl: worker:<name>`"
+            )
+        return None
+    target = impl[len("worker:"):]
+    if not _is_kebab(target):
+        raise ManifestError(
+            f"{path}: actions[{aid}].impl must name a worker in kebab-case, "
+            f"got {impl!r}"
+        )
+    raw = a.get("delegate")
+    if not isinstance(raw, list):
+        raise ManifestError(
+            f"{path}: actions[{aid}] calls a worker and must declare "
+            f"`delegate:` as a list (empty if the called worker needs nothing)"
+        )
+    for d in raw:
+        try:
+            _perms.parse(d)
+        except _perms.PermissionSyntaxError as e:
+            raise ManifestError(f"{path}: actions[{aid}].delegate: {e}")
+    return list(raw)
 
 
 def _parse_outputs(raw: Any, path: Path) -> list[Output]:

@@ -70,9 +70,12 @@ def test_allow_resolves_and_returns_callable():
     assert d.decided_by == "ok"
 
 
-def test_resolution_failure_is_allow_with_error_not_deny():
+def test_resolution_failure_is_allow_with_error_not_deny(monkeypatch):
     """A broken impl is a mechanism failure, not an authorization denial. The
-    decision is ALLOW with no callable and a resolution error, never DENY."""
+    decision is ALLOW with no callable and a resolution error, never DENY.
+    The impl is registered (as needing nothing) but its module does not exist."""
+    from nia.runtime import permissions
+    monkeypatch.setitem(permissions.BUILTIN_REQUIREMENTS, "nope.missing", set())
     action = Action(id="x", kind=ActionKind.DETERMINISTIC,
                     impl="builtin:nope.missing")
     d = monitor.authorize_action(action, _ctx(), granted=[])

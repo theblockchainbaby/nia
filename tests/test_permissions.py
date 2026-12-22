@@ -1,4 +1,4 @@
-"""Tests for soft permission enforcement at manifest load time."""
+"""Tests for the category permission check at manifest load time."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -62,10 +62,23 @@ def test_missing_permissions_partial_grant():
     assert missing == {"imap:read"}
 
 
-def test_missing_permissions_unknown_builtin_assumed_empty():
-    """A builtin not registered in BUILTIN_REQUIREMENTS needs nothing."""
+def test_missing_permissions_builtin_registered_as_needing_nothing():
+    """debug.echo is registered with an explicit empty set."""
     missing = perms.missing_permissions("builtin:debug.echo", [])
     assert missing == set()
+
+
+def test_missing_permissions_unregistered_builtin_is_never_satisfied():
+    """A builtin that never registered its requirements is refused, whatever
+    the worker was granted. It is not assumed to need nothing."""
+    marker = {"unregistered:builtin:nope.missing"}
+    assert perms.missing_permissions("builtin:nope.missing", []) == marker
+    assert perms.missing_permissions(
+        "builtin:nope.missing", ["imap:read", "filesystem:write"]) == marker
+    # The marker lives under a reserved service, so no manifest and no
+    # capability token can carry a grant that covers it.
+    with pytest.raises(perms.PermissionSyntaxError, match="reserved"):
+        perms.parse("unregistered:builtin:nope.missing")
 
 
 # ─── manifest loader integration ────────────────────────────────────────

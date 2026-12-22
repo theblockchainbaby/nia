@@ -54,6 +54,9 @@ class Action:
     condition: str | None = None
     # Optional cost guard for judgment steps.
     cost_ceiling_usd: float | None = None
+    # `impl: worker:<name>` only: the grants handed to the called worker. Each
+    # must narrow a grant of this worker. Static manifest data, never templated.
+    delegate: list[str] | None = None
 
 
 @dataclass
@@ -105,7 +108,8 @@ class ActionResult:
     # Judgment-only: actual cost incurred.
     cost_usd: float | None = None
     # The reference monitor's authorization record for this dispatch
-    # (outcome, decided_by, required, granted, reason). Additive; persisted as-is.
+    # (outcome, decided_by, required, granted, reason, plus demands and the
+    # delegation chain when present). Additive; persisted as-is.
     audit: dict[str, Any] | None = None
 
 

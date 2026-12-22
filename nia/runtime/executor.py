@@ -8,10 +8,17 @@ The minimum viable executor for v0.1:
   - Persist the Run to ~/.nia/runs/<worker>/<id>.json
 
 Authorization is not done here. Every action passes through
-`monitor.authorize_action`, which folds capability and the `when`/`condition`
-gates into one decision and is the only thing that resolves an implementation.
-The executor can invoke an implementation only if the monitor returned ALLOW for
-that action. See nia/runtime/monitor.py.
+`monitor.authorize_action`, which folds capability, the `when`/`condition`
+gates, and resource confinement into one decision and is the only thing that
+resolves an implementation or renders its inputs. The executor can invoke an
+implementation only if the monitor returned ALLOW for that action, and only
+with the inputs that decision was made on. See nia/runtime/monitor.py.
+
+Authority is a capability token (nia/runtime/capability.py). A run started
+from the outside mints a root token from the worker's manifest. A run started
+by another worker (`impl: worker:<name>`) is handed an attenuated token by the
+monitor and holds nothing else: its own manifest's grants are not consulted
+as a source of authority.
 
 What's intentionally NOT in v0.1:
   - Parallel actions (sequential only; deterministic order)
@@ -28,7 +35,7 @@ import os
 import traceback
 from typing import Any
 
-from . import condition, monitor, state
+from . import capability, monitor, state
 from .types import (
     Action,
     ActionResult,
@@ -40,8 +47,14 @@ from .types import (
 
 
 def execute(manifest: WorkerManifest, *, dry_run: bool = False,
-            trigger_source: str = "manual") -> Run:
-    """Run a worker once. Returns the completed Run (also persisted to disk)."""
+            trigger_source: str = "manual",
+            token: capability.Capability | None = None,
+            config_overrides: dict[str, Any] | None = None) -> Run:
+    """Run a worker once. Returns the completed Run (also persisted to disk).
+
+    `token` and `config_overrides` are set only when another worker calls this
+    one: the token is the attenuated authority the monitor built for the call.
+    """
     run = Run(
         id=state.new_run_id(),
         worker=manifest.name,
@@ -57,15 +70,17 @@ def execute(manifest: WorkerManifest, *, dry_run: bool = False,
     # `env` exposes os.environ so manifests can reference secrets without
     # baking them into the YAML.
     ctx: dict[str, Any] = {
-        "config": dict(manifest.config),
+        "config": {**manifest.config, **(config_overrides or {})},
         "env": dict(os.environ),
         "actions": {},
     }
 
     try:
+        if token is None:
+            token = capability.mint(manifest.name, manifest.permissions)
         for action in manifest.actions:
-            result = _run_action(action, ctx, dry_run=dry_run,
-                                 granted=manifest.permissions)
+            result = _run_action(action, ctx, dry_run=dry_run, granted=token,
+                                 worker=manifest.name)
             run.actions.append(result)
             # Expose to subsequent `when` / `condition` evaluations.
             ctx["actions"][action.id] = {
@@ -90,7 +105,7 @@ def execute(manifest: WorkerManifest, *, dry_run: bool = False,
 
 
 def _run_action(action: Action, ctx: dict, *, dry_run: bool,
-                granted: list[str]) -> ActionResult:
+                granted: capability.Capability, worker: str) -> ActionResult:
     started = utc_now()
 
     # Mandatory mediation: the executor obtains a callable only through the
@@ -121,6 +136,11 @@ def _run_action(action: Action, ctx: dict, *, dry_run: bool,
             audit=decision.audit,
         )
 
+    # ALLOW of a call to another worker. The monitor built the called worker's
+    # token; it runs under that and nothing else.
+    if decision.call is not None:
+        return _run_call(action, decision, started, dry_run=dry_run, worker=worker)
+
     # ALLOW. A missing callable means resolution failed (a broken impl), which
     # is an execution failure, not an authorization denial.
     if decision.fn is None:
@@ -134,7 +154,9 @@ def _run_action(action: Action, ctx: dict, *, dry_run: bool,
             audit=decision.audit,
         )
 
-    inputs = _render_inputs(action.inputs, ctx)
+    # The inputs the monitor rendered and checked. The executor cannot render
+    # inputs itself.
+    inputs = decision.inputs if decision.inputs is not None else {}
     invocation_ctx = {
         "dry_run": dry_run,
         "worker_config": ctx["config"],
@@ -166,20 +188,42 @@ def _run_action(action: Action, ctx: dict, *, dry_run: bool,
         )
 
 
-def _render_inputs(inputs: dict, ctx: dict) -> dict:
-    """Minimal templating: `{{ config.x }}` and `{{ actions.id.results.y }}`."""
-    rendered: dict[str, Any] = {}
-    for k, v in inputs.items():
-        rendered[k] = _render_value(v, ctx)
-    return rendered
-
-
-def _render_value(v: Any, ctx: dict) -> Any:
-    if isinstance(v, str) and v.startswith("{{") and v.endswith("}}"):
-        expr = v[2:-2].strip()
-        return condition.access(expr, ctx)
-    if isinstance(v, list):
-        return [_render_value(x, ctx) for x in v]
-    if isinstance(v, dict):
-        return {k: _render_value(x, ctx) for k, x in v.items()}
-    return v
+def _run_call(action: Action, decision: monitor.Decision, started, *,
+              dry_run: bool, worker: str) -> ActionResult:
+    """Run the called worker under the attenuated token the monitor issued."""
+    call = decision.call
+    try:
+        sub = execute(call.manifest, dry_run=dry_run,
+                      trigger_source=f"worker:{worker}",
+                      token=call.capability,
+                      config_overrides=decision.inputs or {})
+    except Exception as e:
+        return ActionResult(
+            action_id=action.id,
+            kind=action.kind,
+            status=RunStatus.FAILED,
+            started_at=started,
+            finished_at=utc_now(),
+            error=f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=4)}",
+            audit=decision.audit,
+        )
+    ok = sub.status == RunStatus.SUCCESS
+    return ActionResult(
+        action_id=action.id,
+        kind=action.kind,
+        status=RunStatus.SUCCESS if ok else RunStatus.FAILED,
+        started_at=started,
+        finished_at=utc_now(),
+        results={
+            "worker": sub.worker,
+            "run_id": sub.id,
+            "status": sub.status.value,
+            "actions": {
+                r.action_id: {"results": dict(r.results), "status": r.status.value,
+                              "error": r.error}
+                for r in sub.actions
+            },
+        },
+        error=None if ok else f"called worker {sub.worker!r} failed: {sub.error}",
+        audit=decision.audit,
+    )
