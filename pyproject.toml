@@ -50,4 +50,7 @@ target-version = "py310"
 # Terse single-line statements are intentional in tokenizer and CLI rendering.
 # E701: `if x: do_y` style.
 # E702: `a; b; c` style.
+# The rule set is named here so the check means the same thing on every ruff
+# release. Newer releases turn on many more rules by default.
+select = ["E4", "E7", "E9", "F"]
 ignore = ["E701", "E702"]
