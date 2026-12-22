@@ -31,38 +31,64 @@ Main results:
 
 namespace Nia
 
-variable {Ctx Callable : Type}
+variable {Ctx Callable : Type} (admits : Perm → Demand → Bool)
 
 /-- DENY and SKIP carry no callable. The invariant the executor depends on. -/
 theorem authorize_fn_none_of_ne_allow (resolve : String → Option Callable)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
-    (authorize resolve a ctx granted).outcome ≠ .allow →
-    (authorize resolve a ctx granted).fn = none := by
+    (authorize admits resolve a ctx granted).outcome ≠ .allow →
+    (authorize admits resolve a ctx granted).fn = none := by
   unfold authorize
-  split <;> (try split) <;> (try split) <;> simp_all
+  split <;> (try split) <;> (try split) <;> (try split) <;> simp_all
 
 /-- ALLOW implies the capability check passed. -/
 theorem authorize_allow_missing_nil (resolve : String → Option Callable)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
-    (authorize resolve a ctx granted).outcome = .allow →
+    (authorize admits resolve a ctx granted).outcome = .allow →
     missing a.required granted = [] := by
   unfold authorize
-  split <;> (try split) <;> (try split) <;> simp_all
+  split <;> (try split) <;> (try split) <;> (try split) <;> simp_all
+
+/-- ALLOW implies the resource check passed. -/
+theorem authorize_allow_unadmitted_nil (resolve : String → Option Callable)
+    (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
+    (authorize admits resolve a ctx granted).outcome = .allow →
+    unadmitted admits (a.demands ctx) granted = [] := by
+  unfold authorize
+  split <;> (try split) <;> (try split) <;> (try split) <;> simp_all
+
+/-- ALLOW implies every concrete demand of this dispatch is admitted by some
+grant (resource confinement cannot be bypassed). -/
+theorem authorize_allow_admitted (resolve : String → Option Callable)
+    (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
+    (authorize admits resolve a ctx granted).outcome = .allow →
+    ∀ d ∈ a.demands ctx, Admitted admits granted d := by
+  intro h
+  exact (unadmitted_nil_iff admits _ _).mp
+    (authorize_allow_unadmitted_nil admits resolve a ctx granted h)
+
+/-- A dispatch is never allowed while one of its demands is unadmitted. -/
+theorem not_allow_of_unadmitted (resolve : String → Option Callable)
+    (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
+    unadmitted admits (a.demands ctx) granted ≠ [] →
+    (authorize admits resolve a ctx granted).outcome ≠ .allow := by
+  intro h hallow
+  exact h (authorize_allow_unadmitted_nil admits resolve a ctx granted hallow)
 
 /-- ALLOW implies every required permission is covered by some grant. -/
 theorem authorize_allow_covered (resolve : String → Option Callable)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
-    (authorize resolve a ctx granted).outcome = .allow →
+    (authorize admits resolve a ctx granted).outcome = .allow →
     ∀ r ∈ a.required, Covered granted r := by
   intro h
-  exact (missing_nil_iff _ _).mp (authorize_allow_missing_nil resolve a ctx granted h)
+  exact (missing_nil_iff _ _).mp (authorize_allow_missing_nil admits resolve a ctx granted h)
 
 /-- Capability is decided before the gates: an uncovered requirement is a DENY
 for every context, whatever `when` and `condition` say. -/
 theorem deny_of_missing (resolve : String → Option Callable)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
     missing a.required granted ≠ [] →
-    (authorize resolve a ctx granted).outcome = .deny := by
+    (authorize admits resolve a ctx granted).outcome = .deny := by
   intro h
   unfold authorize
   simp [h]
@@ -71,20 +97,20 @@ theorem deny_of_missing (resolve : String → Option Callable)
 `resolve` produced for the action's impl. -/
 theorem authorize_fn_eq_resolve (resolve : String → Option Callable)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
-    (authorize resolve a ctx granted).outcome = .allow →
-    (authorize resolve a ctx granted).fn = resolve a.impl := by
+    (authorize admits resolve a ctx granted).outcome = .allow →
+    (authorize admits resolve a ctx granted).fn = resolve a.impl := by
   unfold authorize
-  split <;> (try split) <;> (try split) <;> simp_all
+  split <;> (try split) <;> (try split) <;> (try split) <;> simp_all
 
 /-- Mandatory mediation: the executor invokes an implementation only when the
 monitor returned ALLOW for that action. -/
 theorem runAction_invoked_allow (resolve : String → Option Callable)
     (invoke : Callable → Ctx → Bool)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
-    (runAction resolve invoke a ctx granted).invoked = true →
-    (authorize resolve a ctx granted).outcome = .allow := by
+    (runAction admits resolve invoke a ctx granted).invoked = true →
+    (authorize admits resolve a ctx granted).outcome = .allow := by
   unfold runAction
-  generalize hd : authorize resolve a ctx granted = d
+  generalize hd : authorize admits resolve a ctx granted = d
   obtain ⟨o, _, fn⟩ := d
   cases o <;> cases fn <;> simp [dispatch]
 
@@ -93,10 +119,10 @@ could drift: the result's `outcome` equals the decision's `outcome`. -/
 theorem runAction_outcome_eq (resolve : String → Option Callable)
     (invoke : Callable → Ctx → Bool)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
-    (runAction resolve invoke a ctx granted).outcome =
-      (authorize resolve a ctx granted).outcome := by
+    (runAction admits resolve invoke a ctx granted).outcome =
+      (authorize admits resolve a ctx granted).outcome := by
   unfold runAction
-  generalize hd : authorize resolve a ctx granted = d
+  generalize hd : authorize admits resolve a ctx granted = d
   obtain ⟨o, _, fn⟩ := d
   cases o <;> cases fn <;> simp [dispatch]
 
@@ -104,18 +130,28 @@ theorem runAction_outcome_eq (resolve : String → Option Callable)
 theorem runAction_invoked_covered (resolve : String → Option Callable)
     (invoke : Callable → Ctx → Bool)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
-    (runAction resolve invoke a ctx granted).invoked = true →
+    (runAction admits resolve invoke a ctx granted).invoked = true →
     ∀ r ∈ a.required, Covered granted r :=
-  fun h => authorize_allow_covered resolve a ctx granted
-    (runAction_invoked_allow resolve invoke a ctx granted h)
+  fun h => authorize_allow_covered admits resolve a ctx granted
+    (runAction_invoked_allow admits resolve invoke a ctx granted h)
+
+/-- Every invoked action has all its demands, in the context it ran in,
+admitted by the grants. -/
+theorem runAction_invoked_admitted (resolve : String → Option Callable)
+    (invoke : Callable → Ctx → Bool)
+    (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
+    (runAction admits resolve invoke a ctx granted).invoked = true →
+    ∀ d ∈ a.demands ctx, Admitted admits granted d :=
+  fun h => authorize_allow_admitted admits resolve a ctx granted
+    (runAction_invoked_allow admits resolve invoke a ctx granted h)
 
 /-- The result of running an action names that action. -/
 theorem runAction_actionId (resolve : String → Option Callable)
     (invoke : Callable → Ctx → Bool)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
-    (runAction resolve invoke a ctx granted).actionId = a.id := by
+    (runAction admits resolve invoke a ctx granted).actionId = a.id := by
   unfold runAction
-  generalize authorize resolve a ctx granted = d
+  generalize authorize admits resolve a ctx granted = d
   obtain ⟨o, _, fn⟩ := d
   cases o <;> cases fn <;> rfl
 
@@ -125,8 +161,8 @@ theorem execute_mem (resolve : String → Option Callable)
     (invoke : Callable → Ctx → Bool) (step : Ctx → ActionResult → Ctx)
     (granted : List Perm) :
     ∀ (actions : List (Action Ctx)) (ctx : Ctx) (r : ActionResult),
-      r ∈ execute resolve invoke step granted actions ctx →
-      ∃ a ∈ actions, ∃ c : Ctx, r = runAction resolve invoke a c granted := by
+      r ∈ execute admits resolve invoke step granted actions ctx →
+      ∃ a ∈ actions, ∃ c : Ctx, r = runAction admits resolve invoke a c granted := by
   intro actions
   induction actions with
   | nil => intro ctx r h; simp [execute] at h
@@ -148,12 +184,30 @@ outside the granted capability set. -/
 theorem execute_containment (resolve : String → Option Callable)
     (invoke : Callable → Ctx → Bool) (step : Ctx → ActionResult → Ctx)
     (granted : List Perm) (actions : List (Action Ctx)) (ctx : Ctx) :
-    ∀ r ∈ execute resolve invoke step granted actions ctx,
+    ∀ r ∈ execute admits resolve invoke step granted actions ctx,
       r.invoked = true →
       ∃ a ∈ actions, r.actionId = a.id ∧ ∀ p ∈ a.required, Covered granted p := by
   intro r hr hinv
-  obtain ⟨a, ha, c, rfl⟩ := execute_mem resolve invoke step granted actions ctx r hr
-  exact ⟨a, ha, runAction_actionId .., runAction_invoked_covered resolve invoke a c granted hinv⟩
+  obtain ⟨a, ha, c, rfl⟩ := execute_mem admits resolve invoke step granted actions ctx r hr
+  exact ⟨a, ha, runAction_actionId .., runAction_invoked_covered admits resolve invoke a c granted hinv⟩
+
+/-- **Confinement.** In any run of any manifest, every action that the executor
+actually invoked had, in the context it was dispatched in, every one of its
+concrete demands admitted by a grant, as well as its requirements covered. No
+input a run computes can steer an invocation outside the granted resources. -/
+theorem execute_confinement (resolve : String → Option Callable)
+    (invoke : Callable → Ctx → Bool) (step : Ctx → ActionResult → Ctx)
+    (granted : List Perm) (actions : List (Action Ctx)) (ctx : Ctx) :
+    ∀ r ∈ execute admits resolve invoke step granted actions ctx,
+      r.invoked = true →
+      ∃ a ∈ actions, ∃ c : Ctx, r.actionId = a.id ∧
+        (∀ p ∈ a.required, Covered granted p) ∧
+        (∀ d ∈ a.demands c, Admitted admits granted d) := by
+  intro r hr hinv
+  obtain ⟨a, ha, c, rfl⟩ := execute_mem admits resolve invoke step granted actions ctx r hr
+  exact ⟨a, ha, c, runAction_actionId ..,
+    runAction_invoked_covered admits resolve invoke a c granted hinv,
+    runAction_invoked_admitted admits resolve invoke a c granted hinv⟩
 
 /-- A FAILED result is the last result of the run: after a DENY (or any other
 failure) nothing further is dispatched, let alone invoked. -/
@@ -162,7 +216,7 @@ theorem execute_failed_last (resolve : String → Option Callable)
     (granted : List Perm) :
     ∀ (actions : List (Action Ctx)) (ctx : Ctx) (l₁ l₂ : List ActionResult)
       (r : ActionResult),
-      execute resolve invoke step granted actions ctx = l₁ ++ r :: l₂ →
+      execute admits resolve invoke step granted actions ctx = l₁ ++ r :: l₂ →
       r.status = .failed → l₂ = [] := by
   intro actions
   induction actions with
@@ -190,22 +244,24 @@ theorem execute_failed_last (resolve : String → Option Callable)
 theorem runAction_deny (resolve : String → Option Callable)
     (invoke : Callable → Ctx → Bool)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) :
-    (authorize resolve a ctx granted).outcome = .deny →
-    (runAction resolve invoke a ctx granted).invoked = false ∧
-    (runAction resolve invoke a ctx granted).status = .failed := by
+    (authorize admits resolve a ctx granted).outcome = .deny →
+    (runAction admits resolve invoke a ctx granted).invoked = false ∧
+    (runAction admits resolve invoke a ctx granted).status = .failed := by
   intro h
   unfold runAction
-  generalize hd : authorize resolve a ctx granted = d at h ⊢
+  generalize hd : authorize admits resolve a ctx granted = d at h ⊢
   obtain ⟨o, _, fn⟩ := d
   cases o <;> cases fn <;> simp_all [dispatch]
 
 /-- Load-time validation implies dispatch-time capability: a manifest that
 passes `loadOk` is never denied for a capability reason, in any context. This
-is the "asserts the same property again" remark in `monitor.py`, mechanized. -/
-theorem loadOk_never_denied (resolve : String → Option Callable)
+is the "asserts the same property again" remark in `monitor.py`, mechanized.
+A loaded manifest can still be denied at dispatch for a resource reason, since
+the targets depend on inputs that exist only at run time. -/
+theorem loadOk_never_denied_for_capability (resolve : String → Option Callable)
     (m : Manifest Ctx) (hm : loadOk m = true) :
     ∀ a ∈ m.actions, ∀ ctx : Ctx,
-      (authorize resolve a ctx m.granted).outcome ≠ .deny := by
+      (authorize admits resolve a ctx m.granted).decidedBy ≠ "capability" := by
   intro a ha ctx
   unfold loadOk at hm
   simp only [Bool.and_eq_true, List.all_eq_true] at hm
@@ -213,7 +269,7 @@ theorem loadOk_never_denied (resolve : String → Option Callable)
   simp only [List.isEmpty_iff] at hcov
   unfold authorize
   simp only [hcov, ne_eq, not_true_eq_false, ite_false]
-  split <;> (try split) <;> simp
+  split <;> (try split) <;> (try split) <;> simp
 
 /-- Load-time validation implies every judgment action carries a condition. -/
 theorem loadOk_judgment_has_condition (m : Manifest Ctx) (hm : loadOk m = true) :
@@ -227,23 +283,41 @@ theorem loadOk_judgment_has_condition (m : Manifest Ctx) (hm : loadOk m = true) 
   | none => rw [hk, hc] at this; simp at this
   | some _ => rfl
 
-/-- Granting more never turns an ALLOW into a DENY. -/
+/-- Granting more never turns an ALLOW into a DENY, for either reason. -/
 theorem allow_mono (resolve : String → Option Callable)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) (g : Perm) :
-    (authorize resolve a ctx granted).outcome ≠ .deny →
-    (authorize resolve a ctx (g :: granted)).outcome ≠ .deny := by
+    (authorize admits resolve a ctx granted).outcome ≠ .deny →
+    (authorize admits resolve a ctx (g :: granted)).outcome ≠ .deny := by
   intro h
-  by_cases hm : missing a.required granted = []
-  · have hm' : missing a.required (g :: granted) = [] := by
-      rcases hx : missing a.required (g :: granted) with _ | ⟨x, xs⟩
-      · rfl
-      · have : x ∈ missing a.required granted :=
-          missing_mono a.required granted g x (by rw [hx]; exact List.mem_cons_self ..)
-        rw [hm] at this
-        simp at this
-    unfold authorize
-    simp only [hm', ne_eq, not_true_eq_false, ite_false]
-    split <;> (try split) <;> simp
-  · exact absurd (deny_of_missing resolve a ctx granted hm) h
+  have hm : missing a.required granted = [] := by
+    by_cases hm : missing a.required granted = []
+    · exact hm
+    · exact absurd (deny_of_missing admits resolve a ctx granted hm) h
+  have hm' : missing a.required (g :: granted) = [] := by
+    rcases hx : missing a.required (g :: granted) with _ | ⟨x, xs⟩
+    · rfl
+    · have : x ∈ missing a.required granted :=
+        missing_mono a.required granted g x (by rw [hx]; exact List.mem_cons_self ..)
+      rw [hm] at this
+      simp at this
+  have hu : unadmitted admits (a.demands ctx) granted = [] →
+      unadmitted admits (a.demands ctx) (g :: granted) = [] := by
+    intro hu
+    rcases hx : unadmitted admits (a.demands ctx) (g :: granted) with _ | ⟨x, xs⟩
+    · rfl
+    · have : x ∈ unadmitted admits (a.demands ctx) granted :=
+        unadmitted_mono admits (a.demands ctx) granted g x
+          (by rw [hx]; exact List.mem_cons_self ..)
+      rw [hu] at this
+      simp at this
+  unfold authorize at h ⊢
+  simp only [hm, hm', ne_eq, not_true_eq_false, ite_false] at h ⊢
+  by_cases hw : a.when ctx = false
+  · simp [hw]
+  · by_cases hc : conditionOk a ctx = false
+    · simp [hw, hc]
+    · by_cases hun : unadmitted admits (a.demands ctx) granted = []
+      · simp [hw, hc, hu hun]
+      · simp [hw, hc, hun] at h
 
 end Nia

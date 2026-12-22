@@ -44,20 +44,22 @@ def dispatch {Ctx Callable : Type} (invoke : Callable → Ctx → Bool)
   | .allow, some f => ⟨a.id, if invoke f ctx then .success else .failed, true, .allow⟩
 
 /-- `executor._run_action`: the only way to obtain a decision is `authorize`. -/
-def runAction {Ctx Callable : Type} (resolve : String → Option Callable)
+def runAction {Ctx Callable : Type} (admits : Perm → Demand → Bool)
+    (resolve : String → Option Callable)
     (invoke : Callable → Ctx → Bool)
     (a : Action Ctx) (ctx : Ctx) (granted : List Perm) : ActionResult :=
-  dispatch invoke a ctx (authorize resolve a ctx granted)
+  dispatch invoke a ctx (authorize admits resolve a ctx granted)
 
 /-- `executor.execute`: sequential, context threaded by `step`, stop on the
 first FAILED result. -/
-def execute {Ctx Callable : Type} (resolve : String → Option Callable)
+def execute {Ctx Callable : Type} (admits : Perm → Demand → Bool)
+    (resolve : String → Option Callable)
     (invoke : Callable → Ctx → Bool) (step : Ctx → ActionResult → Ctx)
     (granted : List Perm) : List (Action Ctx) → Ctx → List ActionResult
   | [], _ => []
   | a :: rest, ctx =>
-    let r := runAction resolve invoke a ctx granted
+    let r := runAction admits resolve invoke a ctx granted
     if r.status = .failed then [r]
-    else r :: execute resolve invoke step granted rest (step ctx r)
+    else r :: execute admits resolve invoke step granted rest (step ctx r)
 
 end Nia
