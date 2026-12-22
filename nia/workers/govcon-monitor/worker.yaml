@@ -1,0 +1,52 @@
+name: govcon-monitor
+version: 0.1.0
+schema_version: 0.1
+description: |-
+  Weekly scan of SBIR.gov for open solicitations matching Caipher AI's
+  actual capability (AI agents, trustworthy autonomy, formal methods,
+  logistics/supply-chain automation). Zero LLM, zero judgment. Reports
+  only new matches since the last run; emails a digest either way so a
+  silent monitor doesn't read as "nothing happened" when it might mean
+  "this stopped working."
+author: york@yorksims.com
+license: AGPL-3.0-or-later
+tags: [govcon, sbir, monitor, deterministic-only]
+
+trigger:
+  cron: "0 8 * * 1"   # Monday 8am
+
+permissions:
+  - net:fetch:api.www.sbir.gov
+  - filesystem:write:~/.nia/govcon_seen.json
+  - smtp:send
+
+config:
+  accounts_file: "~/.nia/accounts.yaml"
+  # Empty sends the digest to the sending account itself.
+  recipient: ""
+  state_file: "~/.nia/govcon_seen.json"
+  # See govcon.DEFAULT_KEYWORDS for the built-in list this falls back to.
+  keywords: []
+
+actions:
+  - id: scan
+    kind: deterministic
+    impl: builtin:govcon.scan_solicitations
+    inputs:
+      keywords: "{{ config.keywords }}"
+      state_file: "{{ config.state_file }}"
+
+  - id: digest
+    kind: deterministic
+    impl: builtin:govcon.format_digest
+    inputs:
+      scan: "{{ actions.scan.results }}"
+
+  - id: send
+    kind: deterministic
+    impl: builtin:email.send
+    inputs:
+      accounts: "{{ config.accounts_file }}"
+      to: "{{ config.recipient }}"
+      subject: "GovCon monitor — weekly solicitation scan"
+      body: "{{ actions.digest.results.body }}"

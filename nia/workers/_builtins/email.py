@@ -1,9 +1,12 @@
 """Email builtins. Public surface for workers."""
 from __future__ import annotations
 
+import os
 from datetime import datetime, timedelta, timezone
 
-from . import _imap
+import yaml
+
+from . import _imap, _smtp
 
 
 def sweep_recent(*, inputs: dict, context: dict) -> dict:
@@ -144,3 +147,44 @@ def sweep_recent(*, inputs: dict, context: dict) -> dict:
         "recently_sent_count": len(sent_msgs),
         "inbox_total": len(inbox_msgs),
     }
+
+
+def send(*, inputs: dict, context: dict) -> dict:
+    """Send a single plain-text email from the first configured account.
+
+    Inputs:
+      accounts: same shape as sweep_recent (list, or a YAML file path)
+      to: recipient address (defaults to the sending account itself)
+      subject: str
+      body: str
+
+    On a dry-run, never opens an SMTP connection — returns what would
+    have been sent instead.
+    """
+    to = inputs.get("to") or ""
+    subject = inputs.get("subject", "")
+    body = inputs.get("body", "")
+
+    raw_accounts = inputs.get("accounts") or []
+    if isinstance(raw_accounts, str):
+        path = os.path.expanduser(raw_accounts)
+        with open(path) as f:
+            data = yaml.safe_load(f)
+        accounts = data.get("accounts", []) if isinstance(data, dict) else data
+    else:
+        accounts = raw_accounts
+
+    if not accounts:
+        return {"sent": False, "error": "no account configured"}
+
+    account = accounts[0]
+    to = to or account.get("user", "")
+
+    if context.get("dry_run"):
+        return {"sent": False, "dry_run": True, "to": to, "subject": subject}
+
+    try:
+        _smtp.send_plain(account, to=to, subject=subject, body=body)
+        return {"sent": True, "to": to, "subject": subject}
+    except Exception as e:
+        return {"sent": False, "error": str(e), "to": to, "subject": subject}
