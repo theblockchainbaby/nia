@@ -139,9 +139,10 @@ actions:
 
 The rules:
 
-- **The called worker has no authority of its own.** It runs under the token
-  the monitor builds for the call and nothing else. Its manifest's
-  `permissions:` are not a source of authority when it is called.
+- **The called worker gains nothing from its own manifest.** It runs under the
+  token the monitor builds for the call and nothing else. When it is called,
+  its manifest's `permissions:` can only limit what it holds, never add to it
+  (see the meet rule below).
 - **Delegation only narrows.** Every `delegate:` entry must narrow one of the
   caller's grants. This is checked at load, at dispatch, and again by `verify`
   on every action the called worker runs.
