@@ -41,8 +41,9 @@ trigger:
   # manual: true                          # alt: only `nia worker run X` invokes
   # event: { source: webhook, name: stripe.subscription.created }
 
-# OPTIONAL — explicit permissions the worker needs. Used by `nia inspect`
-# to show the user what surface area the worker touches before they enable it.
+# OPTIONAL — the grants this worker runs under. Enforced: every action's
+# impl must be covered, and a resource part confines what the action may
+# act on. Also shown by `nia inspect`. See docs/capabilities.md.
 # Format: <service>:<scope>[:<resource>]
 permissions:
   - notion:write
@@ -119,11 +120,31 @@ Subset of Jinja-like expression language:
 - No function calls, no side effects, no arbitrary Python. Parsed at load-time and rejected if malformed.
 
 ### `impl` syntax
-- `builtin:<module>.<fn>` — ship in `nia.workers._builtins`. Hand-audited.
+- `builtin:<module>.<fn>` — ship in `nia.workers._builtins`. Hand-audited. Every builtin registers what it needs in `nia/runtime/permissions.py`; one that has not is refused.
 - `file:<relpath>:<fn>` — Python file inside the worker directory. Loaded with restricted import scope (no network unless declared in `permissions`).
+- `worker:<name>` — run another installed worker. Requires a `delegate:` list on the action and the grant `worker:invoke` (or `worker:invoke:<name>`).
 
 ### `permissions`
-Declarative, used by `nia inspect` to show users what the worker touches **before** enabling. In v0.1 they are advisory (the runtime does not enforce them). In v0.2+ they will be enforced via OS-level adapters (Keychain scope, sandbox, etc.).
+The grants the worker runs under, and the only authority it has. Three things are enforced. Full detail in [capabilities.md](capabilities.md).
+
+1. **Category.** Every action's impl must have its registered requirements covered by a grant. Checked at load and again at dispatch.
+2. **Resource.** A grant with a resource part, such as `filesystem:write:~/.nia/briefs`, confines the action to that resource for builtins that declare their target. A write aimed anywhere else is denied at dispatch.
+3. **Grammar.** A grant must be `<service>:<scope>[:<resource>]`. A vague grant such as `imap` is rejected at load.
+
+What is not enforced: the runtime checks the target a builtin is handed, not what the builtin does afterwards. Confinement at the OS level is future work.
+
+### `delegate` (with `impl: worker:<name>`)
+The grants handed to the called worker. A literal list, never templated. Each entry must narrow one of this worker's own grants. The called worker runs under these and holds nothing else; its own manifest's `permissions:` further limit it and never add to it. `inputs` on the action override config keys the called worker declares.
+
+```yaml
+- id: make-brief
+  kind: deterministic
+  impl: worker:brief
+  delegate:
+    - filesystem:write:~/.nia/briefs
+  inputs:
+    output_dir: "~/.nia/briefs"
+```
 
 ## What the runtime guarantees
 
@@ -131,13 +152,15 @@ Declarative, used by `nia inspect` to show users what the worker touches **befor
 2. **Manifest is parsed once at load time.** Malformed manifests fail before any action executes.
 3. **Every action emits a structured result.** Results are persisted in run state for `nia inspect` and downstream `condition` evaluation.
 4. **A worker can be `dry-run` at any time.** All side effects mocked; the run produces the same shape of results but writes nothing.
+5. **No action runs outside the worker's grants.** Every dispatch passes the reference monitor, which denies an action whose requirements are not covered or whose target lies outside a granted resource.
+6. **Delegation cannot amplify.** A called worker holds no more than its caller delegated, and a caller can delegate only what it holds. Nothing computed during a run can change what is delegated.
 
 ## What the runtime explicitly does NOT do (in v0.1)
 
-- Enforce `permissions` (advisory only — see above)
+- Confine a builtin at the OS level (the monitor checks what a builtin is handed, not what it then does)
 - Provide a worker marketplace beyond `git clone` (v0.2)
 - Support remote/cloud workers (v0.3+, opt-in)
-- Manage cross-worker dependencies (workers are isolated by design)
+- Share authority between workers implicitly (a worker reaches another only through an explicit `worker:` call, with explicit `delegate:` grants)
 
 ## Versioning
 

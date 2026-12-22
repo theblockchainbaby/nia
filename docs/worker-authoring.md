@@ -145,6 +145,8 @@ def my_action(*, inputs: dict, context: dict) -> dict:
 
 Refer to it from a worker as `builtin:my_module.my_action`.
 
+Register it in `BUILTIN_REQUIREMENTS` in `nia/runtime/permissions.py`, with an empty set if it needs nothing. A builtin with no entry is refused at load and denied at dispatch. If it acts on a path or host named by one of its inputs, add a `ResourceBinding` to `BUILTIN_RESOURCES` so a scoped grant actually confines it. See [capabilities.md](capabilities.md).
+
 The contract:
 
 - Inputs are dicts. Templated expressions are already resolved.
@@ -233,7 +235,9 @@ Three rules to keep your worker honest:
 |---|---|
 | `nia worker install <name>` from a registry | v0.2 |
 | `nia worker enable <name>` writes the launchd plist for you | v0.2 |
-| Soft permission enforcement (action's used imports match worker's permissions) | v0.2 |
+| Permission enforcement by category, shipped in v0.2 | done |
+| Resource confinement, capability tokens, delegation between workers | done, see [capabilities.md](capabilities.md) |
+| Confinement of builtins at the OS level | research |
 | Parallel actions in a worker | v0.3 |
 | Retry/timeout enforcement | v0.3 |
 | Linux adapter | stubbed |

@@ -39,7 +39,7 @@ Every command above works on a clean install. `hello-world` is the bundled smoke
 
 ## Formal model
 
-The reference monitor and executor have a machine-checked model in [`formal/`](formal/), proved in Lean 4 with no external dependencies. The main result, `execute_containment`, states that in any run of any manifest, every action the executor actually invokes has all of its required permissions covered by the worker's grants. Nineteen theorems, no `sorry`, standard axioms only. `cd formal && lake build` checks them. The README there says exactly what is and is not modeled.
+The reference monitor and executor have a machine-checked model in [`formal/`](formal/), proved in Lean 4 with no external dependencies. The main result, `execute_containment`, states that in any run of any manifest, every action the executor actually invokes has all of its required permissions covered by the worker's grants. `execute_confinement` extends it to the concrete resources an action acts on, and `delegated_run_within_root` states that a worker called by another can never invoke anything the calling worker's grants did not already authorize. Thirty one theorems, no `sorry`, standard axioms only. `cd formal && lake build` checks them. The README there says exactly what is and is not modeled.
 
 ## Why a runtime instead of an agent?
 
@@ -163,8 +163,10 @@ What v0.2 ships on top of v0.1:
 - `nia worker install <name>` and `nia worker enable <name>` do real work (manifest copy with scaffolded templates; launchd plist generation and load).
 - `builtin:claude.classify` is the first judgment-class builtin, called only through the manifest's declared `condition:` gate.
 - The `inbox-triage` worker uses it, runs hourly under launchd in production.
-- Soft permission enforcement: a worker manifest's `permissions:` block must cover what its builtins need; decorative permission lists are rejected at load time.
-- 91 tests, all passing on the public CI.
+- Permission enforcement: a worker manifest's `permissions:` block must cover what its builtins need; decorative permission lists are rejected at load time, and so is a builtin that never registered what it needs.
+- Resource confinement: a grant such as `filesystem:write:~/.nia/briefs` confines the action to that directory. The reference monitor checks the concrete target at dispatch and denies anything outside it.
+- Capability tokens and delegation: a run's authority is a sealed token, a worker can call another with `impl: worker:<name>`, and what it hands over can only narrow. See [docs/capabilities.md](docs/capabilities.md).
+- 165 tests (`uv run --extra dev pytest -q`, 2026-12-22).
 
 ## Licensing
 
